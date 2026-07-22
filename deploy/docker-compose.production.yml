@@ -1,0 +1,18 @@
+services:
+  reclip:
+    environment:
+      RECLIP_REQUIRE_EGRESS_GUARD: "1"
+      RECLIP_DOCKER_SUBNET: "${RECLIP_DOCKER_SUBNET:-172.30.89.0/24}"
+    volumes:
+      - type: bind
+        source: /run/reclip-egress-guard
+        target: /run/reclip-egress-guard
+        read_only: true
+
+networks:
+  default:
+    name: reclip-net
+    enable_ipv6: false
+    ipam:
+      config:
+        - subnet: "${RECLIP_DOCKER_SUBNET:-172.30.89.0/24}"

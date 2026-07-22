@@ -4,7 +4,10 @@ services:
     image: reclip:latest
     container_name: reclip
     ports:
-      - "8899:8899"
+      - "${RECLIP_BIND:-0.0.0.0}:${RECLIP_PORT:-8899}:8899"
+    environment:
+      RECLIP_ALLOW_PRIVATE_URLS: "${RECLIP_ALLOW_PRIVATE_URLS:-}"
+      RECLIP_NO_UPDATE: "${RECLIP_NO_UPDATE:-}"
     volumes:
       - reclip-downloads:/app/downloads
     restart: unless-stopped

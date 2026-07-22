@@ -1,0 +1,10 @@
+[Unit]
+Description=Continuously verify the ReClip container egress guard
+
+[Timer]
+OnBootSec=15s
+OnUnitActiveSec=60s
+Unit=reclip-egress-guard.service
+
+[Install]
+WantedBy=timers.target

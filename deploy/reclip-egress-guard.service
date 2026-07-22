@@ -1,0 +1,11 @@
+[Unit]
+Description=Block reclip container access to private networks
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/reclip-egress-guard
+
+[Install]
+WantedBy=multi-user.target

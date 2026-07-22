@@ -120,7 +120,8 @@
       text-transform: uppercase;
     }
     .pill.active { background: var(--fg); color: var(--bg); }
-    .pill:not(.active):hover { color: var(--fg); }
+    .pill:not(.active):not(:disabled):hover { color: var(--fg); }
+    .pill:disabled { opacity: 0.55; cursor: not-allowed; }
 
     .fetch-btn {
       flex: 1;
@@ -137,7 +138,7 @@
       letter-spacing: 0.04em;
       text-transform: uppercase;
     }
-    .fetch-btn:hover { background: var(--accent-hover); }
+    .fetch-btn:not(:disabled):hover { background: var(--accent-hover); }
     .fetch-btn:active { transform: scale(0.98); }
     .fetch-btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 
@@ -257,7 +258,7 @@
       letter-spacing: 0.03em;
       text-transform: uppercase;
     }
-    .card-dl-btn:hover { background: #2d2d2a; }
+    .card-dl-btn:not(:disabled):hover { background: #2d2d2a; }
     .card-dl-btn:disabled { opacity: 0.4; cursor: not-allowed; }
     .card-dl-btn.done { background: var(--success); color: #fff; }
     .card-dl-btn.error { background: var(--error); color: #fff; }
@@ -286,7 +287,8 @@
       color: var(--fg);
       background: rgba(26,26,24,0.04);
     }
-    .q-chip:hover:not(.active) { border-color: var(--muted); }
+    .q-chip:hover:not(.active):not(:disabled) { border-color: var(--muted); }
+    .q-chip:disabled { opacity: 0.45; cursor: not-allowed; }
 
     /* Error card */
     .card.card-error {
@@ -340,7 +342,7 @@
       letter-spacing: 0.04em;
       text-transform: uppercase;
     }
-    .dl-all-btn:hover { background: #2d2d2a; }
+    .dl-all-btn:not(:disabled):hover { background: #2d2d2a; }
     .dl-all-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
     .spin {
@@ -410,15 +412,96 @@
   <script>
     let currentFormat = 'video';
     let cardData = [];
+    let fetchInProgress = false;
+    let batchInProgress = false;
+    const INFO_CONCURRENCY = 4;
+    const DOWNLOAD_CONCURRENCY = 3;
+
+    function hasActiveDownloads() {
+      return cardData.some(card => card.status === 'downloading');
+    }
+
+    function controlsLocked() {
+      return fetchInProgress || batchInProgress || hasActiveDownloads();
+    }
+
+    function updateControls() {
+      const btn = document.getElementById('goBtn');
+      const downloading = hasActiveDownloads();
+      const locked = fetchInProgress || batchInProgress || downloading;
+      btn.disabled = locked;
+      btn.textContent = fetchInProgress
+        ? 'Loading...'
+        : batchInProgress || downloading
+          ? 'Downloading...'
+          : 'Fetch';
+
+      document.querySelectorAll('.pill, .q-chip, [data-card-download]').forEach(control => {
+        control.disabled = locked;
+      });
+      const hasReadyCards = cardData.some(card => card.status === 'ready');
+      document.querySelectorAll('.dl-all-btn').forEach(control => {
+        control.disabled = locked || !hasReadyCards;
+        control.textContent = batchInProgress ? 'Downloading...' : 'Download All';
+      });
+    }
 
     function setFormat(btn) {
+      if (controlsLocked()) return;
       document.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       currentFormat = btn.dataset.format;
+      cardData.forEach((_, idx) => renderCard(idx));
+      updateControls();
     }
 
     function parseUrls(text) {
       return [...new Set(text.split(/[\s,]+/).map(u => u.trim()).filter(u => u.startsWith('http')))];
+    }
+
+    function isYouTubePlaylistUrl(value) {
+      try {
+        const url = new URL(value);
+        const host = url.hostname.toLowerCase();
+        const isYouTube = host === 'youtu.be'
+          || host === 'youtube.com'
+          || host.endsWith('.youtube.com')
+          || host === 'youtube-nocookie.com'
+          || host.endsWith('.youtube-nocookie.com');
+        return isYouTube && Boolean(url.searchParams.get('list'));
+      } catch {
+        return false;
+      }
+    }
+
+    async function fetchJson(path, options) {
+      const response = await fetch(path, options);
+      let data;
+      try {
+        data = await response.json();
+      } catch {
+        throw new Error('The server returned an invalid response');
+      }
+      if (!response.ok) {
+        throw new Error(data.error || 'The request failed');
+      }
+      return data;
+    }
+
+    async function mapWithConcurrency(items, limit, worker) {
+      const results = new Array(items.length);
+      let nextIndex = 0;
+      const workerCount = Math.min(items.length, Math.max(1, limit));
+
+      async function runWorker() {
+        while (nextIndex < items.length) {
+          const index = nextIndex++;
+          results[index] = await worker(items[index], index);
+        }
+      }
+
+      await Promise.all(Array.from({ length: workerCount }, runWorker));
+      return results;
     }
 
     function fmtDur(s) {
@@ -452,48 +535,62 @@
     });
 
     async function go() {
-      const urls = parseUrls(document.getElementById('urls').value);
-      if (!urls.length) return;
+      if (controlsLocked()) return;
+      const enteredUrls = parseUrls(document.getElementById('urls').value);
+      if (!enteredUrls.length) return;
 
-      const btn = document.getElementById('goBtn');
       const container = document.getElementById('cards');
-      btn.disabled = true;
-      btn.textContent = 'Loading...';
+      fetchInProgress = true;
+      updateControls();
       container.innerHTML = '';
       cardData = [];
 
-      // Check if youtube playlist URL
-      for (let i = 0; i < urls.length; i++) {
-        if (urls[i].includes('list=')) {
-          const res = await fetch('/api/playlist', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: urls[i] }),
-          });
-          const data = await res.json();
-          if (data.urls) {
-            // replace playlist URL with individual video URLs
-            urls.splice(i, 1, ...data.urls);
+      try {
+        const resolvedGroups = await mapWithConcurrency(enteredUrls, INFO_CONCURRENCY, async url => {
+          if (!isYouTubePlaylistUrl(url)) {
+            return [{ url }];
           }
-        }
-      }
 
-      for (let i = 0; i < urls.length; i++) {
-        const url = urls[i];
-        const idx = cardData.length;
-        cardData.push({ url, status: 'loading' });
-        renderCard(idx);
+          try {
+            const data = await fetchJson('/api/playlist', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+            });
+            if (!Array.isArray(data.urls) || !data.urls.length) {
+              throw new Error('This playlist is empty or unavailable');
+            }
+            return data.urls.map(expandedUrl => ({ url: expandedUrl }));
+          } catch (err) {
+            return [{ url, error: err.message, kind: 'playlist' }];
+          }
+        });
+        const resolved = resolvedGroups.flat();
 
-        try {
-          const res = await fetch('/api/info', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url }),
-          });
-          const data = await res.json();
-          if (data.error) {
-            cardData[idx] = { ...cardData[idx], status: 'info-error', error: data.error };
-          } else {
+        const seen = new Set();
+        const items = resolved.filter(item => {
+          if (seen.has(item.url)) return false;
+          seen.add(item.url);
+          return true;
+        });
+
+        cardData = items.map(item => ({
+          url: item.url,
+          status: item.error ? 'info-error' : 'loading',
+          error: item.error,
+          kind: item.kind,
+        }));
+        cardData.forEach((_, idx) => renderCard(idx));
+
+        await mapWithConcurrency(items, INFO_CONCURRENCY, async (item, idx) => {
+          if (item.error) return;
+
+          try {
+            const data = await fetchJson('/api/info', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: item.url }),
+            });
             cardData[idx] = {
               ...cardData[idx],
               status: 'ready',
@@ -504,19 +601,20 @@
               formats: data.formats || [],
               selectedFormatId: data.formats?.[0]?.id || null,
             };
+          } catch (err) {
+            cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
           }
-        } catch (err) {
-          cardData[idx] = { ...cardData[idx], status: 'info-error', error: err.message };
+          renderCard(idx);
+          updateControls();
+        });
+
+        if (cardData.filter(c => c.status === 'ready').length > 1) {
+          renderDownloadAll();
         }
-        renderCard(idx);
+      } finally {
+        fetchInProgress = false;
+        updateControls();
       }
-
-      if (cardData.filter(c => c.status === 'ready').length > 1) {
-        renderDownloadAll();
-      }
-
-      btn.disabled = false;
-      btn.textContent = 'Fetch';
     }
 
     function renderCard(idx) {
@@ -552,7 +650,7 @@
             </div>
           </div>
           <div class="card-body">
-            <div class="card-title" style="color:var(--error)">Could not fetch video</div>
+            <div class="card-title" style="color:var(--error)">${c.kind === 'playlist' ? 'Could not fetch playlist' : 'Could not fetch video'}</div>
             <div class="card-error-msg">${esc(friendlyError(c.error || ''))}</div>
             <div class="card-error-url">${esc(c.url)}</div>
           </div>
@@ -562,34 +660,37 @@
 
       // Ready / downloading / done / error states
       el.className = 'card';
-      const isAudio = currentFormat === 'audio';
+      const lockedCardFormat = ['downloading', 'done'].includes(c.status)
+        ? c.requestedFormat
+        : null;
+      const isAudio = (lockedCardFormat || currentFormat) === 'audio';
 
       let thumbHtml;
       if (isAudio) {
         thumbHtml = `<div class="no-thumb" style="color:var(--accent)"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>`;
       } else if (c.thumbnail) {
-        thumbHtml = `<img src="${c.thumbnail}" alt="">`;
+        thumbHtml = `<img class="card-image" alt="">`;
       } else {
         thumbHtml = `<div class="no-thumb"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2" width="20" height="20" rx="2"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></svg></div>`;
       }
 
       let qualityChips = '';
       if (!isAudio && c.formats && c.formats.length > 1) {
-        qualityChips = c.formats.map(f =>
-          `<button class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" onclick="pickFormat(${idx}, '${f.id}')">${f.label}</button>`
+        qualityChips = c.formats.map((f, formatIndex) =>
+          `<button class="q-chip${f.id === c.selectedFormatId ? ' active' : ''}" data-format-index="${formatIndex}"></button>`
         ).join('');
       }
 
       let actionHtml = '';
       if (c.status === 'ready') {
-        actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Download</button>${qualityChips}`;
+        actionHtml = `<button class="card-dl-btn" data-card-download onclick="dlCard(${idx})">Download</button>${qualityChips}`;
       } else if (c.status === 'downloading') {
         actionHtml = `<span class="card-status downloading"><span class="spin"></span> Downloading...</span>`;
       } else if (c.status === 'done') {
         actionHtml = `<button class="card-dl-btn done" onclick="saveCard(${idx})">Save</button>
           <span class="card-status done">${esc(c.filename || '')}</span>`;
       } else if (c.status === 'error') {
-        actionHtml = `<button class="card-dl-btn" onclick="dlCard(${idx})">Retry</button>
+        actionHtml = `<button class="card-dl-btn" data-card-download onclick="dlCard(${idx})">Retry</button>
           <span class="card-status error">${esc(friendlyError(c.error || 'Download failed'))}</span>`;
       }
 
@@ -601,6 +702,14 @@
           <div class="card-actions">${actionHtml}</div>
         </div>
       `;
+
+      const image = el.querySelector('.card-image');
+      if (image) image.src = c.thumbnail;
+      el.querySelectorAll('[data-format-index]').forEach(button => {
+        const format = c.formats[Number(button.dataset.formatIndex)];
+        button.textContent = format.label;
+        button.addEventListener('click', () => pickFormat(idx, format.id));
+      });
     }
 
     function renderDownloadAll() {
@@ -612,71 +721,83 @@
       bar.className = 'dl-all-bar';
       bar.innerHTML = `<button class="dl-all-btn" onclick="dlAll()">Download All</button>`;
       document.getElementById('cards').appendChild(bar);
+      updateControls();
     }
 
     function pickFormat(idx, formatId) {
+      if (controlsLocked()) return;
       cardData[idx].selectedFormatId = formatId;
       renderCard(idx);
+      updateControls();
     }
 
-    async function dlCard(idx) {
+    async function dlCard(idx, requestedFormat = currentFormat, fromBatch = false) {
       const c = cardData[idx];
+      if (!c || !['ready', 'error'].includes(c.status)) return;
+      if (!fromBatch && controlsLocked()) return;
       c.status = 'downloading';
       c.error = null;
+      c.requestedFormat = requestedFormat;
       renderCard(idx);
+      updateControls();
 
       try {
-        const res = await fetch('/api/download', {
+        const data = await fetchJson('/api/download', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             url: c.url,
-            format: currentFormat,
+            format: requestedFormat,
             format_id: c.selectedFormatId,
             title: c.title || '',
           }),
         });
-        const data = await res.json();
-        if (data.error) {
-          c.status = 'error';
-          c.error = data.error;
-          renderCard(idx);
-          return;
-        }
         c.jobId = data.job_id;
-        pollCard(idx);
+        await pollCard(idx, c);
       } catch (err) {
         c.status = 'error';
         c.error = err.message;
         renderCard(idx);
+        updateControls();
       }
     }
 
-    function pollCard(idx) {
-      const c = cardData[idx];
-      const iv = setInterval(async () => {
+    function delay(ms) {
+      return new Promise(resolve => setTimeout(resolve, ms));
+    }
+
+    async function pollCard(idx, c) {
+      let failures = 0;
+      while (c.status === 'downloading' && cardData[idx] === c) {
+        await delay(failures ? Math.min(failures * 1000, 3000) : 1000);
         try {
-          const res = await fetch(`/api/status/${c.jobId}`);
-          const data = await res.json();
+          const data = await fetchJson(`/api/status/${c.jobId}`);
+          failures = 0;
           if (data.status === 'done') {
-            clearInterval(iv);
             c.status = 'done';
             c.filename = data.filename;
             renderCard(idx);
+            updateControls();
             saveCard(idx);
+            return;
           } else if (data.status === 'error') {
-            clearInterval(iv);
             c.status = 'error';
             c.error = data.error;
             renderCard(idx);
+            updateControls();
+            return;
           }
-        } catch {
-          clearInterval(iv);
-          c.status = 'error';
-          c.error = 'Lost connection to server';
-          renderCard(idx);
+        } catch (err) {
+          failures += 1;
+          if (failures >= 3) {
+            c.status = 'error';
+            c.error = 'Lost connection to server';
+            renderCard(idx);
+            updateControls();
+            return;
+          }
         }
-      }, 1000);
+      }
     }
 
     function saveCard(idx) {
@@ -689,16 +810,26 @@
     }
 
     async function dlAll() {
-      const btn = document.querySelector('.dl-all-btn');
-      if (btn) { btn.disabled = true; btn.textContent = 'Downloading...'; }
+      if (controlsLocked()) return;
+      const indexes = cardData
+        .map((card, idx) => card.status === 'ready' ? idx : null)
+        .filter(idx => idx !== null);
+      if (!indexes.length) return;
 
-      for (let i = 0; i < cardData.length; i++) {
-        if (cardData[i].status === 'ready') {
-          await dlCard(i);
-        }
+      const requestedFormat = currentFormat;
+      batchInProgress = true;
+      updateControls();
+
+      try {
+        await mapWithConcurrency(
+          indexes,
+          DOWNLOAD_CONCURRENCY,
+          idx => dlCard(idx, requestedFormat, true),
+        );
+      } finally {
+        batchInProgress = false;
+        updateControls();
       }
-
-      if (btn) { btn.disabled = false; btn.textContent = 'Download All'; }
     }
   </script>
 </body>

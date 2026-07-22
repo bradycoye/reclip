@@ -15,25 +15,42 @@ https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
 - MP4 video or MP3 audio extraction
 - Quality/resolution picker
 - Bulk downloads — paste multiple URLs at once
+- YouTube playlist expansion
+- Reliable Twitter/X video and audio downloads
 - Automatic URL deduplication
 - Clean, responsive UI — no frameworks, no build step
-- Single Python file backend (~150 lines)
+- Single Python file backend
 
 ## Quick Start
 
 ```bash
 brew install yt-dlp ffmpeg    # or apt install ffmpeg && pip install yt-dlp
-git clone https://github.com/averygan/reclip.git
+git clone https://github.com/bradycoye/reclip.git
 cd reclip
 ./reclip.sh
 ```
 
 Open **http://localhost:8899**.
 
-Or with Docker:
+Or run the production-ready Docker setup:
 
 ```bash
-docker build -t reclip . && docker run -p 8899:8899 reclip
+docker compose up -d --build
+```
+
+Downloads are kept in a persistent Docker volume. ReClip refreshes yt-dlp at startup so supported sites keep working; set `RECLIP_NO_UPDATE=1` to skip that update. Direct private-network URLs are blocked by default; trusted local instances can opt in with `RECLIP_ALLOW_PRIVATE_URLS=1`.
+
+For an internet-facing host behind a local reverse proxy, bind ReClip to loopback and install the included container egress guard:
+
+```bash
+cp .env.example .env
+sudo install -m 755 deploy/reclip-egress-guard.sh /usr/local/sbin/reclip-egress-guard
+sudo install -m 644 deploy/reclip-egress-guard.service /etc/systemd/system/
+sudo install -m 644 deploy/reclip-egress-guard.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now reclip-egress-guard.service reclip-egress-guard.timer
+docker compose -f docker-compose.yml -f deploy/docker-compose.production.yml up -d --build
+sudo systemctl start reclip-egress-guard.service
 ```
 
 ## Usage
@@ -52,10 +69,16 @@ YouTube, TikTok, Instagram, Twitter/X, Reddit, Facebook, Vimeo, Twitch, Dailymot
 
 ## Stack
 
-- **Backend:** Python + Flask (~150 lines)
+- **Backend:** Python + Flask
 - **Frontend:** Vanilla HTML/CSS/JS (single file, no build step)
 - **Download engine:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) + [ffmpeg](https://ffmpeg.org/)
 - **Dependencies:** 2 (Flask, yt-dlp)
+
+## Tests
+
+```bash
+python3 -m unittest discover -s tests -v
+```
 
 ## Disclaimer
 
