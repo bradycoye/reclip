@@ -9,10 +9,6 @@ if ! command -v python3 &> /dev/null; then
     missing="$missing python3"
 fi
 
-if ! command -v yt-dlp &> /dev/null; then
-    missing="$missing yt-dlp"
-fi
-
 if ! command -v ffmpeg &> /dev/null; then
     missing="$missing ffmpeg"
 fi
@@ -30,21 +26,29 @@ if [ -n "$missing" ]; then
     exit 1
 fi
 
-# Set up venv and install Python deps
-if [ ! -d "venv" ]; then
+# Check the interpreter that will actually run the app, including existing venvs.
+python=python3
+if [ -x venv/bin/python ]; then
+    python=venv/bin/python
+fi
+if ! "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "ReClip requires Python 3.11 or newer. Recreate venv with a supported Python."
+    exit 1
+fi
+
+if [ ! -x venv/bin/python ]; then
     echo "Setting up virtual environment..."
     python3 -m venv venv
-    source venv/bin/activate
-    pip install -q flask yt-dlp
-else
-    source venv/bin/activate
 fi
+source venv/bin/activate
 
 # Keep yt-dlp fresh — sites (Instagram, Facebook, etc.) break its extractors
 # frequently, and the usual fix is simply updating yt-dlp. Skip with RECLIP_NO_UPDATE=1.
-if [ -z "$RECLIP_NO_UPDATE" ]; then
+if [ ! -x venv/bin/yt-dlp ] || ! python -c 'import flask' 2>/dev/null; then
+    python -m pip install -q -r requirements.txt
+elif [ -z "$RECLIP_NO_UPDATE" ]; then
     echo "Updating yt-dlp..."
-    pip install -q -U yt-dlp || echo "  (couldn't update yt-dlp — continuing with the installed version)"
+    python -m pip install -q -U yt-dlp -c requirements.txt || echo "  (couldn't update yt-dlp — continuing with the installed version)"
 fi
 
 PORT="${PORT:-8899}"
@@ -53,4 +57,4 @@ export PORT
 echo ""
 echo "  ReClip is running at http://localhost:$PORT"
 echo ""
-python3 app.py
+exec python app.py

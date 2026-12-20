@@ -2,7 +2,7 @@
 
 A self-hosted, open-source video and audio downloader with a clean web UI. Paste links from YouTube, TikTok, Instagram, Twitter/X, and 1000+ other sites — download as MP4 or MP3.
 
-![Python](https://img.shields.io/badge/python-3.8+-blue)
+![Python](https://img.shields.io/badge/python-3.11+-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
@@ -23,8 +23,10 @@ https://github.com/user-attachments/assets/419d3e50-c933-444b-8cab-a9724986ba05
 
 ## Quick Start
 
+Use Python 3.11+ with venv support and ffmpeg. The launcher installs Flask and yt-dlp in a project-local virtual environment.
+
 ```bash
-brew install yt-dlp ffmpeg    # or apt install ffmpeg && pip install yt-dlp
+brew install python ffmpeg    # or apt install python3 python3-venv ffmpeg
 git clone https://github.com/bradycoye/reclip.git
 cd reclip
 ./reclip.sh
@@ -76,8 +78,11 @@ YouTube, TikTok, Instagram, Twitter/X, Reddit, Facebook, Vimeo, Twitch, Dailymot
 
 ## Tests
 
+After local setup, activate the environment so the integration test uses the same yt-dlp as the app. It requires ffmpeg and ffprobe and serves a generated clip on loopback only.
+
 ```bash
-python3 -m unittest discover -s tests -v
+source venv/bin/activate
+python -m unittest discover -s tests -v
 ```
 
 ## Disclaimer

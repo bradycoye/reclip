@@ -12,7 +12,7 @@ docker compose up -d --build
 python3 -m unittest discover -s tests -v
 ```
 
-External binaries are required on PATH: `yt-dlp` and `ffmpeg` (install via `brew` / `apt`). `reclip.sh` refuses to start if either is missing.
+The launcher requires Python 3.11+ and ffmpeg. It installs yt-dlp from requirements.txt into venv. Activate venv before running tests to include the local media integration test.
 
 There is no frontend build step. Backend tests use the standard-library `unittest` runner.
 
@@ -49,4 +49,4 @@ ReClip is a thin Flask wrapper around the `yt-dlp` CLI. The whole backend is one
 - Keep the backend in the single `app.py` file unless there is a compelling reason to change the project's intentionally small structure.
 - The frontend has no build step; edit `templates/index.html` directly. Frontend JS calls `/api/playlist`, `/api/info`, `/api/download`, `/api/status/<id>`, and `/api/file/<id>`.
 - If you add fields to a job, preserve the terminal-state publication order described above.
-- `DOWNLOAD_DIR` is never cleaned up; completed files accumulate. If adding cleanup, don't delete a file while its job is still reachable via `/api/file/<job_id>`.
+- Request-time cleanup also removes expired orphan files after a restart. Keep active downloads protected.
